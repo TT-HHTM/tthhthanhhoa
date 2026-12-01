@@ -606,6 +606,7 @@
         }
 
         // Tải dữ liệu từ Supabase lọc theo status = 'nhapkho' cho tủ 36-TTB237
+        // Sắp xếp đúng theo số record (id) của bảng blood_units
         async function loadDataFromSupabase() {
             updateSyncStatus('🟡 Đang tải dữ liệu từ Supabase...');
             const { data, error } = await _supabase
@@ -613,7 +614,6 @@
                 .select('*')
                 .eq('tu_luu_tru', TU_LUU_TRU_ID)
                 .eq('status', 'nhapkho')
-                .order('stt_trong_khay', { ascending: true })
                 .order('id', { ascending: true });
 
             if (error) {
@@ -636,6 +636,8 @@
                         inventory[nganId].rows[hangId].barcodeKhay = row.barcode_khay || '';
                         inventory[nganId].rows[hangId].items.push({
                             id: row.id,
+                            stt: row.stt,
+                            sttTrongKhay: row.stt_trong_khay,
                             barcode: row.barcode_tui_mau,
                             nhom: row.nhom_mau,
                             rh: row.yeu_to_rh,
@@ -651,29 +653,36 @@
             updateSyncStatus('🟢 Đã đồng bộ với Supabase');
         }
 
-        // Hàm cập nhật lại toàn bộ STT tổng và STT Trong Khay lên Supabase
+        // Hàm cập nhật lại STT tổng theo thứ tự record (id) và STT Trong Khay lên Supabase
         async function syncSttToSupabase() {
-            let sttTong = 1;
-            const updates = [];
-
+            const allItems = [];
             for (let n = 1; n <= totalNgan; n++) {
                 for (let r = 1; r <= totalRows; r++) {
                     const items = inventory[n]?.rows[r]?.items || [];
                     items.forEach((item, index) => {
-                        const sttTrongKhay = index + 1;
-                        updates.push(
-                            _supabase
-                                .from('blood_units')
-                                .update({
-                                    stt: sttTong,
-                                    stt_trong_khay: sttTrongKhay
-                                })
-                                .eq('id', item.id)
-                        );
-                        sttTong++;
+                        allItems.push({
+                            item: item,
+                            sttTrongKhay: index + 1
+                        });
                     });
                 }
             }
+
+            // Sắp xếp toàn bộ theo số record (id) của bảng blood_units để đánh STT tổng
+            allItems.sort((a, b) => Number(a.item.id) - Number(b.item.id));
+
+            const updates = allItems.map((entry, idx) => {
+                const sttTheoRecord = idx + 1;
+                entry.item.stt = sttTheoRecord;
+                entry.item.sttTrongKhay = entry.sttTrongKhay;
+                return _supabase
+                    .from('blood_units')
+                    .update({
+                        stt: sttTheoRecord,
+                        stt_trong_khay: entry.sttTrongKhay
+                    })
+                    .eq('id', entry.item.id);
+            });
 
             if (updates.length > 0) {
                 await Promise.all(updates);
@@ -1054,37 +1063,47 @@
         }
 
         window.exportToExcel = function() {
-            let exportData = [];
-            let sttTong = 1;
+            let flatRecords = [];
 
             for (let n = 1; n <= totalNgan; n++) {
                 for (let r = 1; r <= totalRows; r++) {
                     const rowData = inventory[n]?.rows[r];
                     if (!rowData) continue;
                     rowData.items.forEach((item, index) => {
-                        exportData.push({
-                            "STT": sttTong,
-                            "Tủ lưu trữ": TU_LUU_TRU_ID,
-                            "Ngăn": `NGĂN ${n}`,
-                            "Hàng Khay": `HÀNG ${r}`,
-                            "STT Trong Khay": index + 1,
-                            "Barcode Khay": rowData.barcodeKhay || 'Trống',
-                            "Barcode Túi Máu": item.barcode,
-                            "Nhóm Máu": item.nhom,
-                            "Yếu Tố Rh": item.rh,
-                            "Dung Tích (ml)": item.dungTich,
-                            "Ngày Nhập": formatDateDisplay(item.ngayNhap),
-                            "Hạn Sử Dụng": formatDateDisplay(item.hanSuDung)
+                        flatRecords.push({
+                            recordId: Number(item.id),
+                            ngan: n,
+                            hang: r,
+                            sttTrongKhay: index + 1,
+                            barcodeKhay: rowData.barcodeKhay || 'Trống',
+                            item: item
                         });
-                        sttTong++;
                     });
                 }
             }
 
-            if (exportData.length === 0) {
+            if (flatRecords.length === 0) {
                 alert("Kho máu hiện tại đang trống!");
                 return;
             }
+
+            // Sắp xếp theo đúng thứ tự số record (id) của bảng blood_units
+            flatRecords.sort((a, b) => a.recordId - b.recordId);
+
+            const exportData = flatRecords.map((rec, index) => ({
+                "STT": index + 1,
+                "Tủ lưu trữ": TU_LUU_TRU_ID,
+                "Ngăn": `NGĂN ${rec.ngan}`,
+                "Hàng Khay": `HÀNG ${rec.hang}`,
+                "STT Trong Khay": rec.sttTrongKhay,
+                "Barcode Khay": rec.barcodeKhay,
+                "Barcode Túi Máu": rec.item.barcode,
+                "Nhóm Máu": rec.item.nhom,
+                "Yếu Tố Rh": rec.item.rh,
+                "Dung Tích (ml)": rec.item.dungTich,
+                "Ngày Nhập": formatDateDisplay(rec.item.ngayNhap),
+                "Hạn Sử Dụng": formatDateDisplay(rec.item.hanSuDung)
+            }));
 
             const worksheet = XLSX.utils.json_to_sheet(exportData);
             const workbook = XLSX.utils.book_new();
