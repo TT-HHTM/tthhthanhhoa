@@ -612,7 +612,18 @@
             if (!Number.isNaN(idA) && !Number.isNaN(idB) && idA !== idB) {
                 return idA - idB;
             }
-            return String(a.id).localeCompare(String(b.id));
+            return String(a.id).localeCompare(String(b.id), undefined, { numeric: true });
+        }
+
+        function compareTrayItemsOrder(a, b) {
+            const sttA = Number(a.sttTrongKhay);
+            const sttB = Number(b.sttTrongKhay);
+            const hasSttA = a.sttTrongKhay !== null && a.sttTrongKhay !== undefined && a.sttTrongKhay !== '' && !Number.isNaN(sttA);
+            const hasSttB = b.sttTrongKhay !== null && b.sttTrongKhay !== undefined && b.sttTrongKhay !== '' && !Number.isNaN(sttB);
+            if (hasSttA && hasSttB && sttA !== sttB) {
+                return sttA - sttB;
+            }
+            return compareRecordsOrder(a, b);
         }
 
         // Tải dữ liệu từ Supabase lọc theo status = 'nhapkho' cho tủ 36-TTB237
@@ -662,10 +673,14 @@
                 }
             });
 
-            // Bảo đảm trong mỗi khay, các túi máu luôn xếp theo đúng thứ tự record (id)
+            // Bảo đảm trong mỗi khay, các túi máu xếp theo đúng stt_trong_khay và đánh lại số thứ tự 1, 2, 3...
             for (let n = 1; n <= totalNgan; n++) {
                 for (let r = 1; r <= totalRows; r++) {
-                    inventory[n].rows[r].items.sort(compareRecordsOrder);
+                    const items = inventory[n].rows[r].items;
+                    items.sort(compareTrayItemsOrder);
+                    items.forEach((item, idx) => {
+                        item.sttTrongKhay = idx + 1;
+                    });
                 }
             }
 
@@ -678,7 +693,7 @@
             const allItems = [];
             for (let n = 1; n <= totalNgan; n++) {
                 for (let r = 1; r <= totalRows; r++) {
-                    const items = [...(inventory[n]?.rows[r]?.items || [])].sort(compareRecordsOrder);
+                    const items = [...(inventory[n]?.rows[r]?.items || [])].sort(compareTrayItemsOrder);
                     inventory[n].rows[r].items = items;
                     items.forEach((item, index) => {
                         allItems.push({
@@ -1004,7 +1019,7 @@
                 rowData.items.forEach((item, index) => {
                     itemsHtml += `
                         <tr>
-                            <td><b>${index + 1}</b></td>
+                            <td><b>${item.sttTrongKhay || (index + 1)}</b></td>
                             <td>${item.barcode}</td>
                             <td>${item.nhom} (${item.rh})</td>
                             <td>${item.dungTich}ml</td>
