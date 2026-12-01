@@ -452,9 +452,15 @@
                     const hangId = parseInt(hangMatch[0], 10);
 
                     if (inventory[nganId] && inventory[nganId].rows[hangId]) {
-                        inventory[nganId].rows[hangId].barcodeKhay = row.barcode_khay || 'Trống';
+                        if (row.barcode_khay) {
+                            inventory[nganId].rows[hangId].barcodeKhay = row.barcode_khay;
+                        } else if (!inventory[nganId].rows[hangId].barcodeKhay) {
+                            inventory[nganId].rows[hangId].barcodeKhay = 'Trống';
+                        }
                         inventory[nganId].rows[hangId].items.push({
                             id: row.id,
+                            stt: row.stt ?? 999999,
+                            sttTrongKhay: row.stt_trong_khay ?? 999999,
                             barcode: (row.barcode_tui_mau || '').toUpperCase(),
                             nhom: row.nhom_mau || 'Trống',
                             rh: row.yeu_to_rh || 'Trống',
@@ -466,36 +472,57 @@
                 }
             });
 
+            // Sắp xếp lại danh sách túi trong từng hàng khay trước khi vẽ giao diện
+            for (let n = 1; n <= totalNgan; n++) {
+                for (let r = 1; r <= totalRows; r++) {
+                    inventory[n].rows[r].items.sort((a, b) => {
+                        if (a.sttTrongKhay !== b.sttTrongKhay) {
+                            return a.sttTrongKhay - b.sttTrongKhay;
+                        }
+                        if (a.stt !== b.stt) {
+                            return a.stt - b.stt;
+                        }
+                        return a.id - b.id;
+                    });
+                }
+            }
+
             renderView();
             updateSyncStatus('🟢 Đã đồng bộ với Supabase');
         }
 
-        // Hàm cập nhật lại toàn bộ STT tổng và STT Trong Khay lên Supabase
+        // Hàm cập nhật lại toàn bộ STT tổng và STT Trong Khay lên Supabase tuần tự
         async function syncSttToSupabase() {
             let sttTong = 1;
-            const updates = [];
+            const rowsToUpdate = [];
 
             for (let n = 1; n <= totalNgan; n++) {
                 for (let r = 1; r <= totalRows; r++) {
                     const items = inventory[n]?.rows[r]?.items || [];
                     items.forEach((item, index) => {
                         const sttTrongKhay = index + 1;
-                        updates.push(
-                            _supabase
-                                .from('blood_units')
-                                .update({
-                                    stt: sttTong,
-                                    stt_trong_khay: sttTrongKhay
-                                })
-                                .eq('id', item.id)
-                        );
+                        item.sttTrongKhay = sttTrongKhay;
+                        item.stt = sttTong;
+                        if (item.id) {
+                            rowsToUpdate.push({
+                                id: item.id,
+                                stt: sttTong,
+                                stt_trong_khay: sttTrongKhay
+                            });
+                        }
                         sttTong++;
                     });
                 }
             }
 
-            if (updates.length > 0) {
-                await Promise.all(updates);
+            for (const rec of rowsToUpdate) {
+                await _supabase
+                    .from('blood_units')
+                    .update({
+                        stt: rec.stt,
+                        stt_trong_khay: rec.stt_trong_khay
+                    })
+                    .eq('id', rec.id);
             }
         }
 
@@ -511,7 +538,7 @@
             e.preventDefault();
             const nganId = document.getElementById('selectNgan').value;
             const hangId = document.getElementById('selectHang').value;
-            const barcodeKhay = document.getElementById('barcodeKhay').value.trim();
+            const barcodeKhay = document.getElementById('barcodeKhay').value.trim().toUpperCase();
             
             // Ép buộc Barcode Túi Máu luôn VIẾT IN HOA
             const barcodeTui = document.getElementById('barcodeTui').value.trim().toUpperCase();
