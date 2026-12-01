@@ -534,6 +534,7 @@
         const totalNgan = 12;
         const totalRows = 4;
         let inventory = {};
+        let isSaving = false;
 
         // Mặc định tất cả các ngăn đều ở trạng thái thu gọn (true)
         let collapsedState = {};
@@ -612,6 +613,7 @@
                 .select('*')
                 .eq('tu_luu_tru', TU_LUU_TRU_ID)
                 .eq('status', 'nhapkho')
+                .order('stt_trong_khay', { ascending: true })
                 .order('id', { ascending: true });
 
             if (error) {
@@ -681,13 +683,17 @@
         const realtimeChannel = _supabase
             .channel('public:blood_units_236_nhapkho')
             .on('postgres_changes', { event: '*', schema: 'public', table: 'blood_units' }, (payload) => {
-                loadDataFromSupabase();
+                if (!isSaving) {
+                    loadDataFromSupabase();
+                }
             })
             .subscribe();
 
         // Thêm túi máu mới với trạng thái 'nhapkho' và tự động in hoa barcode khay, barcode túi
         document.getElementById('addBloodForm').addEventListener('submit', async function(e) {
             e.preventDefault();
+            if (isSaving) return;
+
             const nganId = document.getElementById('selectNgan').value;
             const hangId = document.getElementById('selectHang').value;
             const barcodeKhay = document.getElementById('barcodeKhay').value.trim().toUpperCase();
@@ -700,40 +706,46 @@
 
             if (!barcodeTui) return;
 
+            isSaving = true;
             const currentItems = inventory[nganId]?.rows[hangId]?.items || [];
             const nextSttTrongKhay = currentItems.length + 1;
 
             updateSyncStatus('🟡 Đang lưu vào Supabase...');
 
-            const { data, error } = await _supabase
-                .from('blood_units')
-                .insert([
-                    {
-                        tu_luu_tru: TU_LUU_TRU_ID,
-                        ngan: `NGĂN ${nganId}`,
-                        hang_khay: `HÀNG ${hangId}`,
-                        stt_trong_khay: nextSttTrongKhay,
-                        barcode_khay: barcodeKhay,
-                        barcode_tui_mau: barcodeTui,
-                        nhom_mau: nhomMau,
-                        yeu_to_rh: rhFactor,
-                        dung_tich: parseInt(dungTich),
-                        ngay_nhap: ngayNhap,
-                        han_su_dung: hanSuDung,
-                        status: 'nhapkho'
-                    }
-                ])
-                .select();
+            try {
+                const { data, error } = await _supabase
+                    .from('blood_units')
+                    .insert([
+                        {
+                            tu_luu_tru: TU_LUU_TRU_ID,
+                            ngan: `NGĂN ${nganId}`,
+                            hang_khay: `HÀNG ${hangId}`,
+                            stt_trong_khay: nextSttTrongKhay,
+                            barcode_khay: barcodeKhay,
+                            barcode_tui_mau: barcodeTui,
+                            nhom_mau: nhomMau,
+                            yeu_to_rh: rhFactor,
+                            dung_tich: parseInt(dungTich),
+                            ngay_nhap: ngayNhap,
+                            han_su_dung: hanSuDung,
+                            status: 'nhapkho'
+                        }
+                    ])
+                    .select();
 
-            if (error) {
-                alert('Lỗi khi lưu vào Supabase: ' + error.message);
-                updateSyncStatus('🔴 Lỗi lưu dữ liệu', true);
-                return;
+                if (error) {
+                    alert('Lỗi khi lưu vào Supabase: ' + error.message);
+                    updateSyncStatus('🔴 Lỗi lưu dữ liệu', true);
+                    return;
+                }
+
+                document.getElementById('barcodeTui').value = '';
+                document.getElementById('barcodeTui').focus();
+                await loadDataFromSupabase();
+                await syncSttToSupabase();
+            } finally {
+                isSaving = false;
             }
-
-            document.getElementById('barcodeTui').value = '';
-            await loadDataFromSupabase();
-            await syncSttToSupabase();
         });
 
         window.editBarcodeKhay = async function(nganId, hangId) {
