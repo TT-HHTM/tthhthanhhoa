@@ -535,6 +535,7 @@
         const totalRows = 4;
         let inventory = {};
         let isSaving = false;
+        let realtimeDebounceTimer = null;
 
         // Mặc định tất cả các ngăn đều ở trạng thái thu gọn (true)
         let collapsedState = {};
@@ -605,6 +606,15 @@
             }
         }
 
+        function compareRecordsOrder(a, b) {
+            const idA = Number(a.id);
+            const idB = Number(b.id);
+            if (!Number.isNaN(idA) && !Number.isNaN(idB) && idA !== idB) {
+                return idA - idB;
+            }
+            return String(a.id).localeCompare(String(b.id));
+        }
+
         // Tải dữ liệu từ Supabase lọc theo status = 'nhapkho' cho tủ 36-TTB237
         // Sắp xếp đúng theo số record (id) của bảng blood_units
         async function loadDataFromSupabase() {
@@ -622,9 +632,10 @@
                 return;
             }
 
+            const sortedData = [...(data || [])].sort(compareRecordsOrder);
             inventory = initInventory();
 
-            data.forEach(row => {
+            sortedData.forEach(row => {
                 const nganMatch = String(row.ngan || "").match(/\d+/);
                 const hangMatch = String(row.hang_khay || "").match(/\d+/);
 
@@ -633,7 +644,9 @@
                     const hangId = parseInt(hangMatch[0], 10);
 
                     if (inventory[nganId] && inventory[nganId].rows[hangId]) {
-                        inventory[nganId].rows[hangId].barcodeKhay = row.barcode_khay || '';
+                        if (row.barcode_khay) {
+                            inventory[nganId].rows[hangId].barcodeKhay = row.barcode_khay;
+                        }
                         inventory[nganId].rows[hangId].items.push({
                             id: row.id,
                             stt: row.stt,
@@ -649,6 +662,13 @@
                 }
             });
 
+            // Bảo đảm trong mỗi khay, các túi máu luôn xếp theo đúng thứ tự record (id)
+            for (let n = 1; n <= totalNgan; n++) {
+                for (let r = 1; r <= totalRows; r++) {
+                    inventory[n].rows[r].items.sort(compareRecordsOrder);
+                }
+            }
+
             renderView();
             updateSyncStatus('🟢 Đã đồng bộ với Supabase');
         }
@@ -658,7 +678,8 @@
             const allItems = [];
             for (let n = 1; n <= totalNgan; n++) {
                 for (let r = 1; r <= totalRows; r++) {
-                    const items = inventory[n]?.rows[r]?.items || [];
+                    const items = [...(inventory[n]?.rows[r]?.items || [])].sort(compareRecordsOrder);
+                    inventory[n].rows[r].items = items;
                     items.forEach((item, index) => {
                         allItems.push({
                             item: item,
@@ -669,7 +690,7 @@
             }
 
             // Sắp xếp toàn bộ theo số record (id) của bảng blood_units để đánh STT tổng
-            allItems.sort((a, b) => Number(a.item.id) - Number(b.item.id));
+            allItems.sort((a, b) => compareRecordsOrder(a.item, b.item));
 
             const updates = allItems.map((entry, idx) => {
                 const sttTheoRecord = idx + 1;
@@ -693,7 +714,10 @@
             .channel('public:blood_units_236_nhapkho')
             .on('postgres_changes', { event: '*', schema: 'public', table: 'blood_units' }, (payload) => {
                 if (!isSaving) {
-                    loadDataFromSupabase();
+                    clearTimeout(realtimeDebounceTimer);
+                    realtimeDebounceTimer = setTimeout(() => {
+                        if (!isSaving) loadDataFromSupabase();
+                    }, 150);
                 }
             })
             .subscribe();
@@ -703,8 +727,8 @@
             e.preventDefault();
             if (isSaving) return;
 
-            const nganId = document.getElementById('selectNgan').value;
-            const hangId = document.getElementById('selectHang').value;
+            const nganId = parseInt(document.getElementById('selectNgan').value, 10);
+            const hangId = parseInt(document.getElementById('selectHang').value, 10);
             const barcodeKhay = document.getElementById('barcodeKhay').value.trim().toUpperCase();
             const barcodeTui = document.getElementById('barcodeTui').value.trim().toUpperCase();
             const nhomMau = document.getElementById('nhomMau').value;
@@ -747,6 +771,9 @@
                     updateSyncStatus('🔴 Lỗi lưu dữ liệu', true);
                     return;
                 }
+
+                // Tự mở rộng ngăn vừa nhập để thấy ngay túi máu đúng vị trí
+                collapsedState[nganId] = false;
 
                 document.getElementById('barcodeTui').value = '';
                 document.getElementById('barcodeTui').focus();
@@ -1071,7 +1098,7 @@
                     if (!rowData) continue;
                     rowData.items.forEach((item, index) => {
                         flatRecords.push({
-                            recordId: Number(item.id),
+                            recordId: item.id,
                             ngan: n,
                             hang: r,
                             sttTrongKhay: index + 1,
@@ -1088,7 +1115,7 @@
             }
 
             // Sắp xếp theo đúng thứ tự số record (id) của bảng blood_units
-            flatRecords.sort((a, b) => a.recordId - b.recordId);
+            flatRecords.sort((a, b) => compareRecordsOrder({ id: a.recordId }, { id: b.recordId }));
 
             const exportData = flatRecords.map((rec, index) => ({
                 "STT": index + 1,
