@@ -677,7 +677,7 @@
         }
 
         const realtimeChannel = _supabase
-            .channel('public:blood_units_236_nhapkho')
+            .channel(`public:blood_units_${TU_LUU_TRU_ID.toLowerCase().replace(/[^a-z0-9]/g, '_')}_nhapkho`)
             .on('postgres_changes', { event: '*', schema: 'public', table: 'blood_units' }, (payload) => {
                 loadDataFromSupabase();
             })
@@ -1067,8 +1067,9 @@
 
             const worksheet = XLSX.utils.json_to_sheet(exportData);
             const workbook = XLSX.utils.book_new();
-            XLSX.utils.book_append_sheet(workbook, worksheet, "KHO_MAU_TTB236");
-            XLSX.writeFile(workbook, `KHO_MAU_TTB236_${new Date().toISOString().slice(0,10)}.xlsx`);
+            const shortCode = TU_LUU_TRU_ID.replace(/^36-/, "");
+            XLSX.utils.book_append_sheet(workbook, worksheet, `KHO_MAU_${shortCode}`);
+            XLSX.writeFile(workbook, `KHO_MAU_${shortCode}_${new Date().toISOString().slice(0,10)}.xlsx`);
             alert("✅ Đã xuất file Excel thành công!");
         }
 
@@ -1174,4 +1175,4 @@
     </script>
 </body>
 </html>
-```[cite: 1]
+```
