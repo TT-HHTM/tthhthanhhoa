@@ -421,7 +421,8 @@
                 .from('blood_units')
                 .select('*')
                 .eq('tu_luu_tru', TU_LUU_TRU_ID)
-                .eq('status', 'khosach');
+                .eq('status', 'khosach')
+                .order('id', { ascending: true });
 
             if (error) {
                 console.error("Lỗi tải Supabase:", error);
@@ -458,6 +459,35 @@
             updateSyncStatus('🟢 Đã đồng bộ với Supabase');
         }
 
+        // Hàm cập nhật lại toàn bộ STT tổng và STT Trong Khay lên Supabase
+        async function syncSttToSupabase() {
+            let sttTong = 1;
+            const updates = [];
+
+            for (let n = 1; n <= totalNgan; n++) {
+                for (let r = 1; r <= totalRows; r++) {
+                    const items = inventory[n]?.rows[r]?.items || [];
+                    items.forEach((item, index) => {
+                        const sttTrongKhay = index + 1;
+                        updates.push(
+                            _supabase
+                                .from('blood_units')
+                                .update({
+                                    stt: sttTong,
+                                    stt_trong_khay: sttTrongKhay
+                                })
+                                .eq('id', item.id)
+                        );
+                        sttTong++;
+                    });
+                }
+            }
+
+            if (updates.length > 0) {
+                await Promise.all(updates);
+            }
+        }
+
         const realtimeChannel = _supabase
             .channel('public:blood_units_36_ttb26_khosach')
             .on('postgres_changes', { event: '*', schema: 'public', table: 'blood_units' }, (payload) => {
@@ -478,6 +508,8 @@
             if (!barcodeTui) return;
 
             const today = new Date().toISOString().split('T')[0];
+            const currentItems = inventory[nganId]?.rows[hangId]?.items || [];
+            const nextSttTrongKhay = currentItems.length + 1;
 
             updateSyncStatus('🟡 Đang lưu vào Supabase...');
 
@@ -501,6 +533,7 @@
                         tu_luu_tru: TU_LUU_TRU_ID,
                         ngan: `NGĂN ${nganId}`,
                         hang_khay: `HÀNG ${hangId}`,
+                        stt_trong_khay: nextSttTrongKhay,
                         barcode_khay: barcodeKhay || 'Trống',
                         ngay_nhap: today,
                         status: 'khosach'
@@ -515,6 +548,7 @@
                             tu_luu_tru: TU_LUU_TRU_ID,
                             ngan: `NGĂN ${nganId}`,
                             hang_khay: `HÀNG ${hangId}`,
+                            stt_trong_khay: nextSttTrongKhay,
                             barcode_khay: barcodeKhay || 'Trống',
                             barcode_tui_mau: barcodeTui,
                             ngay_nhap: today,
@@ -532,7 +566,8 @@
 
             document.getElementById('barcodeTui').value = '';
             document.getElementById('barcodeTui').focus();
-            loadDataFromSupabase();
+            await loadDataFromSupabase();
+            await syncSttToSupabase();
         });
 
         window.editSingleItemBarcode = async function(nganId, hangId, index) {
@@ -578,7 +613,8 @@
                         return;
                     }
                 }
-                loadDataFromSupabase();
+                await loadDataFromSupabase();
+                await syncSttToSupabase();
                 alert(`🗑️ Đã xóa túi máu ${item.barcode} thành công!`);
             }
         }
@@ -611,7 +647,8 @@
                 for (let item of rowData.items) {
                     await checkoutItemAndLog(item);
                 }
-                loadDataFromSupabase();
+                await loadDataFromSupabase();
+                await syncSttToSupabase();
                 alert(`✅ Đã xuất toàn bộ hàng khay thành công!`);
             }
         }
@@ -635,7 +672,8 @@
                         await checkoutItemAndLog(item);
                     }
                 }
-                loadDataFromSupabase();
+                await loadDataFromSupabase();
+                await syncSttToSupabase();
                 alert(`✅ Đã xuất toàn bộ NGĂN ${nganId} thành công!`);
             }
         }
@@ -803,12 +841,13 @@
                 for (let r = 1; r <= totalRows; r++) {
                     const rowData = inventory[n]?.rows[r];
                     if (!rowData) continue;
-                    rowData.items.forEach((item) => {
+                    rowData.items.forEach((item, index) => {
                         exportData.push({
                             "STT": sttTong++,
                             "Tủ lưu trữ": TU_LUU_TRU_ID,
                             "Ngăn": `NGĂN ${n}`,
                             "Hàng Khay": `HÀNG ${r}`,
+                            "STT Trong Khay": index + 1,
                             "Barcode Khay": rowData.barcodeKhay || 'Trống',
                             "Barcode Túi Máu": item.barcode,
                             "Nhóm Máu": item.nhom,

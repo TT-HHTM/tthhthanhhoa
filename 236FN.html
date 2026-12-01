@@ -611,7 +611,8 @@
                 .from('blood_units')
                 .select('*')
                 .eq('tu_luu_tru', TU_LUU_TRU_ID)
-                .eq('status', 'nhapkho');
+                .eq('status', 'nhapkho')
+                .order('id', { ascending: true });
 
             if (error) {
                 console.error("Lỗi tải Supabase:", error);
@@ -648,6 +649,35 @@
             updateSyncStatus('🟢 Đã đồng bộ với Supabase');
         }
 
+        // Hàm cập nhật lại toàn bộ STT tổng và STT Trong Khay lên Supabase
+        async function syncSttToSupabase() {
+            let sttTong = 1;
+            const updates = [];
+
+            for (let n = 1; n <= totalNgan; n++) {
+                for (let r = 1; r <= totalRows; r++) {
+                    const items = inventory[n]?.rows[r]?.items || [];
+                    items.forEach((item, index) => {
+                        const sttTrongKhay = index + 1;
+                        updates.push(
+                            _supabase
+                                .from('blood_units')
+                                .update({
+                                    stt: sttTong,
+                                    stt_trong_khay: sttTrongKhay
+                                })
+                                .eq('id', item.id)
+                        );
+                        sttTong++;
+                    });
+                }
+            }
+
+            if (updates.length > 0) {
+                await Promise.all(updates);
+            }
+        }
+
         const realtimeChannel = _supabase
             .channel('public:blood_units_236_nhapkho')
             .on('postgres_changes', { event: '*', schema: 'public', table: 'blood_units' }, (payload) => {
@@ -670,6 +700,9 @@
 
             if (!barcodeTui) return;
 
+            const currentItems = inventory[nganId]?.rows[hangId]?.items || [];
+            const nextSttTrongKhay = currentItems.length + 1;
+
             updateSyncStatus('🟡 Đang lưu vào Supabase...');
 
             const { data, error } = await _supabase
@@ -679,6 +712,7 @@
                         tu_luu_tru: TU_LUU_TRU_ID,
                         ngan: `NGĂN ${nganId}`,
                         hang_khay: `HÀNG ${hangId}`,
+                        stt_trong_khay: nextSttTrongKhay,
                         barcode_khay: barcodeKhay,
                         barcode_tui_mau: barcodeTui,
                         nhom_mau: nhomMau,
@@ -698,7 +732,8 @@
             }
 
             document.getElementById('barcodeTui').value = '';
-            loadDataFromSupabase();
+            await loadDataFromSupabase();
+            await syncSttToSupabase();
         });
 
         window.editBarcodeKhay = async function(nganId, hangId) {
@@ -781,7 +816,8 @@
                 if (item.id) {
                     await _supabase.from('blood_units').delete().eq('id', item.id);
                 }
-                loadDataFromSupabase();
+                await loadDataFromSupabase();
+                await syncSttToSupabase();
             }
         }
 
@@ -865,6 +901,7 @@
             collapsedState[targetNganId] = false;
             closeMoveCompartmentModal();
             await loadDataFromSupabase();
+            await syncSttToSupabase();
             alert(`✅ Đã chuyển ${idsToMove.length} túi máu từ NGĂN ${sourceMoveNganId} sang NGĂN ${targetNganId}!`);
         });
 
